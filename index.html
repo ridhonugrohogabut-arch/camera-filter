@@ -229,6 +229,7 @@ function musicOff(){ if(musicTimer){ clearInterval(musicTimer); musicTimer=null;
 /* ============ gestur ============ */
 const d2=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const FN=["Jempol","Telunjuk","Tengah","Manis","Kelingking"];
+const gname=h=>h.info.two?"Love 2 tangan":(GNAME[h.info.g]||"");
 const GNAME={love:"Love",metal:"Metal",storm:"Jempol bawah",bolt:"Telunjuk atas",palm:"Telapak"};
 function analyze(lm){
   const size=d2(lm[0],lm[9])||1e-3;
@@ -238,7 +239,7 @@ function analyze(lm){
     d2(lm[16],lm[0])>d2(lm[14],lm[0])*1.12, d2(lm[20],lm[0])>d2(lm[18],lm[0])*1.12,
   ];
   const curled=(!ext[2])+(!ext[3])+(!ext[4]);
-  const pinch=d2(lm[4],lm[8])<.34*size;
+  const pinch=d2(lm[4],lm[8])<.4*size;
   let g="";
   if(pinch&&curled>=2) g="love";
   else if(ext[1]&&!ext[2]&&!ext[3]&&ext[4]) g="metal";
@@ -346,8 +347,17 @@ function detect(now){
     let pts; if(best>=0){ used.add(best); pts=hands_prev[best].pts; } else pts=tgt.map(p=>[p[0],p[1]]);
     return {pts,tgt,info,label:kanan?"Kanan":"Kiri"};
   });
+  if(twoHandHeart(hands)) love2Until=performance.now()+300;
 }
-let hands_prev=[];
+let hands_prev=[], love2Until=0;
+function twoHandHeart(hs){
+  if(hs.length<2) return false;
+  const [A,B]=hs, d=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
+  const S=(d(A.tgt[0],A.tgt[9])+d(B.tgt[0],B.tgt[9]))/2;
+  const tt=d(A.tgt[4],B.tgt[4]), ii=d(A.tgt[8],B.tgt[8]);
+  const holeA=d(A.tgt[4],A.tgt[8]), holeB=d(B.tgt[4],B.tgt[8]);
+  return tt<.95*S && ii<.85*S && holeA>.3*S && holeB>.3*S && d(A.tgt[0],B.tgt[0])>1.1*S;
+}
 function smoothHands(dt){
   const k=1-Math.exp(-dt/.045);
   for(const h of hands) for(let i=0;i<21;i++){ h.pts[i][0]+=(h.tgt[i][0]-h.pts[i][0])*k; h.pts[i][1]+=(h.tgt[i][1]-h.pts[i][1])*k; }
@@ -535,12 +545,16 @@ function drawHands(){
       for(const [a,b] of CONN){ ctx.moveTo(h.pts[a][0],h.pts[a][1]); ctx.lineTo(h.pts[b][0],h.pts[b][1]); } ctx.stroke();
       ctx.fillStyle="#ff3b3b"; const r=Math.max(1.5,3*sc); for(const p of h.pts){ ctx.beginPath(); ctx.arc(p[0],p[1],r,0,7); ctx.fill(); }
     }
-    const w=h.pts[0], g=GNAME[h.info.g]||"", line=`${h.label}: ${h.info.n} jari${g?" | "+g:""}`;
+    const w=h.pts[0], g=gname(h), line=`${h.label}: ${h.info.n} jari${g?" | "+g:""}`;
     const ty=Math.min(termTop,w[1]+30*sc);
+    const nm=h.info.names.join(", ")||"Kepal";
+    ctx.font=`800 ${fs}px system-ui,sans-serif`; const w1=ctx.measureText(line).width;
+    ctx.font=`600 ${fs*.85}px system-ui,sans-serif`; const w2=ctx.measureText(nm).width;
+    const hw=Math.max(w1,w2)/2+6*sc, tx=clamp(w[0],hw,W-hw);
     ctx.font=`800 ${fs}px system-ui,sans-serif`; ctx.lineWidth=4*sc; ctx.strokeStyle="rgba(0,0,0,.75)"; ctx.fillStyle="#a6ff5c";
-    ctx.strokeText(line,w[0],ty); ctx.fillText(line,w[0],ty);
+    ctx.strokeText(line,tx,ty); ctx.fillText(line,tx,ty);
     ctx.font=`600 ${fs*.85}px system-ui,sans-serif`; ctx.fillStyle="#7fb2ff";
-    const nm=h.info.names.join(", ")||"Kepal"; ctx.strokeText(nm,w[0],ty+fs*1.15); ctx.fillText(nm,w[0],ty+fs*1.15);
+    ctx.strokeText(nm,tx,ty+fs*1.15); ctx.fillText(nm,tx,ty+fs*1.15);
   }
 }
 function drawBanner(t){
@@ -558,7 +572,7 @@ const lastG={};
 function logEvents(now){
   for(const h of hands){ const s=lastG[h.label]||(lastG[h.label]={shown:"",cand:"",since:now}); const g=h.info.g;
     if(g!==s.cand){ s.cand=g; s.since=now; }
-    else if(g!==s.shown&&now-s.since>300){ s.shown=g; if(g) log(`[tangan] ${h.label}: ${h.info.n} jari | ${GNAME[g]}`,"i"); } }
+    else if(g!==s.shown&&now-s.since>300){ s.shown=g; if(g) log(`[tangan] ${h.label}: ${h.info.n} jari | ${gname(h)}`,"i"); } }
   for(const k in FX){ const f=FX[k];
     if(f.on!==f.pOn){ f.pOn=f.on; log(`[efek] ${NAMES[k]} ${f.on?"ON":"OFF"}`,f.on?"p":"d"); if(!f.on) f.pMax=false; }
     if(f.on&&f.lv>=.98&&!f.pMax){ f.pMax=true; log(`[efek] ${NAMES[k]} MAX!`,"w"); } }
@@ -583,6 +597,7 @@ function frame(now){
 
   if(frameN%T().det===0){ hands_prev=hands; detect(now); }
   if(T().seg&&CFG.mask&&frameN%T().seg===1) runSeg(now);
+  if(hands.length>=2&&now<love2Until) for(const h of hands){ h.info.g="love"; h.info.two=true; }
   smoothHands(dt); calibrate();
 
   const gs=g=>hands.some(h=>h.info.g===g), loveN=hands.filter(h=>h.info.g==="love").length;
